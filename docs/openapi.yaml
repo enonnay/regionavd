@@ -1,0 +1,160 @@
+openapi: 3.1.0
+info:
+  title: RegionAVD
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:8840
+paths:
+  /apply:
+    post:
+      operationId: apply
+      description: Resolve one public exit IP, use the returned coordinates for guest GPS, reboot and verify.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [exit_ip]
+              properties:
+                exit_ip:
+                  oneOf:
+                    - {type: string, format: ipv4}
+                    - {type: string, format: ipv6}
+      responses:
+        '200': {$ref: '#/components/responses/State'}
+        '400': {$ref: '#/components/responses/Failure'}
+        '403': {$ref: '#/components/responses/Failure'}
+        '409': {$ref: '#/components/responses/Failure'}
+        '415': {$ref: '#/components/responses/Failure'}
+        '422': {$ref: '#/components/responses/Failure'}
+        '502': {$ref: '#/components/responses/Failure'}
+        '503': {$ref: '#/components/responses/Failure'}
+        default: {$ref: '#/components/responses/Failure'}
+  /state:
+    get:
+      operationId: state
+      description: Read guest observations and compare them with the most recent mapped target.
+      responses:
+        '200': {$ref: '#/components/responses/State'}
+        '403': {$ref: '#/components/responses/Failure'}
+        '409': {$ref: '#/components/responses/Failure'}
+        default: {$ref: '#/components/responses/Failure'}
+  /reset:
+    post:
+      operationId: reset
+      description: Stop the managed AVD and forget the target. Send an empty body. Guest user data persists.
+      responses:
+        '200': {$ref: '#/components/responses/State'}
+        '400': {$ref: '#/components/responses/Failure'}
+        '403': {$ref: '#/components/responses/Failure'}
+        '409': {$ref: '#/components/responses/Failure'}
+        '502': {$ref: '#/components/responses/Failure'}
+        default: {$ref: '#/components/responses/Failure'}
+components:
+  responses:
+    State:
+      description: Guest state and comparison. A state read can succeed while reporting a mismatch.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/State'}
+    Failure:
+      description: Operation failed. A partial apply may include observed state.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {$ref: '#/components/schemas/Error'}
+              state: {$ref: '#/components/schemas/State'}
+  schemas:
+    State:
+      type: object
+      required: [desired, observed, sources, consistency, differences, last_apply_error]
+      properties:
+        desired:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Desired'
+        observed: {$ref: '#/components/schemas/Observation'}
+        sources: {$ref: '#/components/schemas/Sources'}
+        consistency:
+          enum: [unconfigured, consistent, inconsistent, unknown]
+        differences:
+          type: array
+          items:
+            type: object
+            required: [field, kind]
+            properties:
+              field:
+                enum: [timezone, timezone_property, locale, locale_setting, gps]
+              kind:
+                enum: [mismatch, unavailable]
+        last_apply_error:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Error'
+    Desired:
+      type: object
+      required: [lookup, timezone, locale, gps, gps_city, coordinate_data]
+      properties:
+        lookup:
+          type: object
+          required: [exit_ip, country, timezone, provider]
+          properties:
+            exit_ip: {type: string}
+            country: {type: string, pattern: '^[A-Z]{2}$'}
+            timezone: {type: string}
+            provider: {type: string}
+        timezone: {type: string}
+        locale: {type: string, description: 'BCP 47 primary language and region'}
+        gps:
+          $ref: '#/components/schemas/Point'
+          description: Latitude and longitude from the exit IP lookup.
+        gps_city: {type: string, description: 'City reported by the exit IP lookup, or empty'}
+        coordinate_data: {type: string, description: 'Provider of the exit IP coordinates'}
+    Observation:
+      type: object
+      required: [running, timezone, timezone_property, locale, locale_setting, gps, read_errors]
+      properties:
+        running: {type: boolean}
+        timezone: {type: string, description: 'Empty when unavailable'}
+        timezone_property: {type: string, description: 'Empty when unavailable'}
+        locale: {type: string, description: 'Empty when unavailable'}
+        locale_setting: {type: string, description: 'Empty when unavailable'}
+        gps:
+          oneOf:
+            - type: 'null'
+            - allOf:
+                - $ref: '#/components/schemas/Point'
+                - type: object
+                  required: [time_unix_ms]
+                  properties:
+                    time_unix_ms: {type: integer, format: int64, minimum: 1}
+        read_errors:
+          type: array
+          items: {type: string}
+    Sources:
+      type: object
+      required: [timezone, timezone_property, locale, locale_setting, gps]
+      properties:
+        timezone: {type: string}
+        timezone_property: {type: string}
+        locale: {type: string}
+        locale_setting: {type: string}
+        gps: {type: string}
+    Point:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          enum: [invalid_request, invalid_exit_ip, local_only, not_found, method_not_allowed, unsupported_media_type, busy, verification_failed, unsupported_region, lookup_failed, guest_failed, acceleration_unavailable, internal_error]
+        message: {type: string}
